@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mini PaaS Proxmox</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1b1f24; --mute:#6a737d; --line:#e3e6ea;
+          --accent:#2457d6; --ok:#1a7f37; --bad:#c62828; --warn:#9a6700; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#14171b; --card:#1d2127; --ink:#e8eaed; --mute:#9aa4af; --line:#2c323a;
+            --accent:#6c93ff; --ok:#4cc26b; --bad:#ff7b72; --warn:#e3b341; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  main { max-width:980px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .sub { color:var(--mute); margin:0 0 20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .card h2 { font-size:15px; margin:0 0 12px; }
+  .grid { display:grid; grid-template-columns:2fr 1fr 1fr; gap:10px; margin-bottom:10px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px; }
+  label { display:block; font-size:12px; color:var(--mute); margin-bottom:4px; }
+  input, select { width:100%; padding:9px 10px; border:1px solid var(--line); border-radius:7px;
+                  background:var(--bg); color:var(--ink); font:inherit; }
+  button { padding:9px 14px; border:0; border-radius:7px; background:var(--accent); color:#fff; font:inherit; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--accent); border:1px solid var(--line); padding:5px 10px; }
+  button.danger { color:var(--bad); }
+  button:disabled { opacity:.5; cursor:default; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  th { font-size:12px; color:var(--mute); font-weight:600; }
+  tr.sel { background:color-mix(in srgb, var(--accent) 8%, transparent); }
+  .st { font-weight:600; } .st.ok { color:var(--ok); } .st.bad { color:var(--bad); } .st.run { color:var(--warn); }
+  a { color:var(--accent); }
+  pre { margin:0; background:#0f1317; color:#d6dde4; padding:12px; border-radius:7px; max-height:360px;
+        overflow:auto; font:12.5px/1.45 ui-monospace,Consolas,monospace; white-space:pre-wrap; }
+  #err { color:var(--bad); margin-top:8px; min-height:1em; }
+  .muted { color:var(--mute); }
+  .row { display:flex; gap:10px; align-items:end; }
+  @media (max-width:700px) { .grid, .grid2 { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mini PaaS Proxmox</h1>
+  <p class="sub">Colle un repo GitHub : une VM Ubuntu est créée par Terraform sur Proxmox, puis l'application y est déployée.</p>
+
+  <div class="card">
+    <h2>Nouveau déploiement</h2>
+    <form id="f">
+      <div class="grid">
+        <div><label for="repo">URL du repo GitHub</label>
+          <input id="repo" placeholder="https://github.com/utilisateur/projet" required></div>
+        <div><label for="name">Nom de la VM (optionnel)</label><input id="name" placeholder="mon-app"></div>
+        <div><label for="env">Environnement</label>
+          <select id="env">
+            <option value="auto">Auto-détection</option>
+            <option value="node">Node.js</option>
+            <option value="react">React / Vite</option>
+            <option value="python">Python (Flask / Django)</option>
+            <option value="static">Site statique</option>
+          </select></div>
+      </div>
+      <div class="grid2">
+        <div><label for="size">Taille de la VM</label>
+          <select id="size">
+            <option value="1,1024">Petite : 1 CPU, 1 Go RAM</option>
+            <option value="2,2048">Moyenne : 2 CPU, 2 Go RAM</option>
+            <option value="2,4096">Grande : 2 CPU, 4 Go RAM</option>
+          </select></div>
+        <div><label for="disk">Disque (Go)</label><input id="disk" type="number" min="4" max="20" value="8"></div>
+      </div>
+      <div class="grid2" id="creds" hidden>
+        <div><label for="token">Token API Proxmox</label>
+          <input id="token" placeholder="root@pam!terraform=xxxxxxxx-xxxx-..." autocomplete="off"></div>
+        <div><label for="password">Mot de passe de la VM (8 car. min.)</label>
+          <input id="password" type="password" autocomplete="new-password"></div>
+      </div>
+      <div class="row"><button id="go">Créer la VM et déployer</button><span id="busy" class="muted"></span></div>
+    </form>
+    <div id="err"></div>
+  </div>
+
+  <div class="card">
+    <h2>Machines virtuelles</h2>
+    <table>
+      <thead><tr><th>Nom</th><th>Env.</th><th>Statut</th><th>VM</th><th>URL</th><th></th></tr></thead>
+      <tbody id="rows"><tr><td colspan="6" class="muted">Aucune VM.</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>GitHub Actions</h2>
+    <div id="ga" class="muted">Sélectionne une VM pour voir les derniers runs du repo.</div>
+  </div>
+
+  <div class="card">
+    <h2>Log <span class="muted" id="log-name"></span></h2>
+    <pre id="log">—</pre>
+  </div>
+</main>
+
+<script>
+let selected = null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function api(path, body) {
+  const r = await fetch(path, body ? {method:'POST', body:JSON.stringify(body)} : {});
+  return r.json();
+}
+
+$('f').onsubmit = async e => {
+  e.preventDefault();
+  $('err').textContent = '';
+  const [cores, memory] = $('size').value.split(',').map(Number);
+  $('go').disabled = true;
+  const res = await api('/api/deploy', {repo:$('repo').value, name:$('name').value, env:$('env').value,
+    cores, memory, disk:+$('disk').value, token:$('token').value, password:$('password').value});
+  $('go').disabled = false;
+  if (res.error) { $('err').textContent = res.error; return; }
+  selected = res.id; $('repo').value = ''; $('name').value = '';
+  loadActions(); refresh();
+};
+
+const cls = s => s === 'en ligne' ? 'ok' : s === 'echec' ? 'bad' : 'run';
+
+async function refresh() {
+  const r = await api('/api/deployments');
+  const db = r.deployments, ids = Object.keys(db);
+  $('creds').hidden = r.has_token && r.has_password;
+  $('busy').textContent = r.busy ? 'Un travail est en cours...' : '';
+  $('rows').innerHTML = ids.length ? ids.map(id => {
+    const d = db[id];
+    return `<tr class="${id===selected?'sel':''}">
+      <td><a href="#" onclick="pick('${id}');return false">${esc(d.name)}</a><br>
+          <span class="muted">${esc(d.repo.replace('https://github.com/',''))}</span></td>
+      <td>${esc(d.env_used || d.env)}</td>
+      <td class="st ${cls(d.status)}">${esc(d.status)}</td>
+      <td>ID ${d.vm_id}<br><span class="muted">${esc(d.ip)}</span></td>
+      <td>${d.url ? `<a href="${esc(d.url)}" target="_blank">${esc(d.url)}</a>` : '<span class="muted">—</span>'}</td>
+      <td><button class="ghost danger" onclick="del('${id}')">Supprimer</button></td></tr>`;
+  }).join('') : '<tr><td colspan="6" class="muted">Aucune VM.</td></tr>';
+  if (selected) {
+    const l = await api('/api/log?id=' + selected);
+    const pre = $('log'), bottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+    pre.textContent = l.log || '—';
+    if (bottom) pre.scrollTop = pre.scrollHeight;
+    $('log-name').textContent = db[selected] ? '— ' + db[selected].name : '';
+  }
+}
+
+function pick(id) { selected = id; loadActions(); refresh(); }
+
+async function loadActions() {
+  if (!selected) return;
+  $('ga').textContent = 'Chargement...';
+  const r = await api('/api/actions?id=' + selected);
+  if (r.error) { $('ga').textContent = r.error; return; }
+  $('ga').innerHTML = r.runs.length ? '<table>' + r.runs.map(x => {
+    const ok = x.conclusion === 'success', bad = x.conclusion === 'failure';
+    return `<tr><td><a href="${esc(x.url)}" target="_blank">${esc(x.name)}</a></td><td>${esc(x.branch)}</td>
+      <td class="st ${ok?'ok':bad?'bad':'run'}">${esc(x.conclusion || x.status)}</td>
+      <td class="muted">${esc(x.date.replace('T',' ').slice(0,16))}</td></tr>`;
+  }).join('') + '</table>' : "Ce repo n'a aucun run GitHub Actions.";
+}
+
+async function del(id) {
+  if (!confirm('Supprimer cette VM (Terraform destroy) ?')) return;
+  const res = await api('/api/delete', {id});
+  if (res.error) { $('err').textContent = res.error; return; }
+  setTimeout(refresh, 500);
+}
+
+refresh(); setInterval(refresh, 2000);
+</script>
+</body>
+</html>
